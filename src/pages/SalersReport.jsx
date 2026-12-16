@@ -14,6 +14,7 @@ import {
 import { fetchSalesReport } from "../supabase/sales_report";
 import CustomersWise from "../components/CustomersWise";
 import SalesmanWise from "../components/SalesmanWise";
+import GeneralSetting from "./GeneralSetting";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -299,8 +300,8 @@ export default function SalersReport() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState(null);
 
-  const [view, setView] = useState("report"); // "report" | "customers" | "salesman"
-  const [sidebarOpen, setSidebarOpen] = useState(false); // collapsed by default
+  const [view, setView] = useState("report"); // "report" | "customers" | "salesman" | "settings"
+  const [sidebarOpen, setSidebarOpen] = useState(false); // expands on hover, collapses on mouse leave
 
   const [kpiFilter, setKpiFilter] = useState(""); // "" = no KPI filter (all records)
   const [salesman, setSalesman] = useState("");
@@ -310,27 +311,24 @@ export default function SalersReport() {
   const [page, setPage] = useState(1);
   const [exportType, setExportType] = useState("excel"); // "excel" | "pdf" — default Excel
 
-  /* fetch rows. silent = refresh in the background (no loading state, filters untouched) */
-  const loadRows = async ({ silent = false } = {}) => {
-    if (!silent) setLoading(true);
-    const { data, error } = await fetchSalesReport();
-    if (error) setErrorMsg(error.message || "Failed to fetch sales report.");
-    const list = (data || []).map((r) => ({ ...r, _d: parseDate(r.date) }));
-    setRows(list);
+  /* fetch once + apply default filters (current FY / current month) */
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      const { data, error } = await fetchSalesReport();
+      if (error) setErrorMsg(error.message || "Failed to fetch sales report.");
+      const list = (data || []).map((r) => ({ ...r, _d: parseDate(r.date) }));
+      setRows(list);
 
-    // default filters (current FY / current month) — first load only, never on a silent refresh
-    if (!silent) {
+      // default filters — only applied when the data actually contains them
       const nowD = new Date();
       const defFy = currentFy(nowD);
       const defMonth = currentMonthYear(nowD);
       if (list.some((r) => r.fy === defFy)) setFy(defFy);
       if (list.some((r) => r.month_year === defMonth)) setMonth(defMonth);
-      setLoading(false);
-    }
-  };
 
-  useEffect(() => {
-    loadRows();
+      setLoading(false);
+    })();
   }, []);
 
   const now = useMemo(() => new Date(), []);
@@ -371,7 +369,7 @@ export default function SalersReport() {
       cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name]
     );
 
-  /* combined filtering: KPI range + dropdowns, then Date descending (Vch No as tie-breaker) */
+  /* combined filtering: KPI range + dropdowns, then Vch No descending */
   const filtered = useMemo(() => {
     const def = KPI_DEFS.find((k) => k.key === kpiFilter) || null; // null = no KPI filter
     const list = rows.filter((r) => {
@@ -383,15 +381,12 @@ export default function SalersReport() {
         return false;
       return true;
     });
-    // Date — descending (latest first); same date -> Vch No descending
-    return list.sort((a, b) => {
-      const ta = a._d ? a._d.getTime() : 0; // rows with missing/invalid date go last
-      const tb = b._d ? b._d.getTime() : 0;
-      if (tb !== ta) return tb - ta;
-      return String(b.vch_no ?? "").localeCompare(String(a.vch_no ?? ""), undefined, {
+    // Vch No — descending (numeric-aware)
+    return list.sort((a, b) =>
+      String(b.vch_no ?? "").localeCompare(String(a.vch_no ?? ""), undefined, {
         numeric: true,
-      });
-    });
+      })
+    );
   }, [rows, kpiFilter, salesman, fy, month, customers, now]);
 
   /* reset pagination whenever the result set changes */
@@ -534,6 +529,8 @@ export default function SalersReport() {
       ? "Customer Wise"
       : view === "salesman"
       ? "Salesman Wise"
+      : view === "settings"
+      ? "General Settings"
       : "Sales Report";
 
   return (
@@ -568,6 +565,16 @@ export default function SalersReport() {
             </svg>
             Salesman
           </button>
+          <button
+            onClick={() => setView("settings")}
+            title="General Settings"
+            className={mobileItemClass(view === "settings")}
+          >
+            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+          </button>
           <Link
             to="/"
             title="Back to Home"
@@ -580,9 +587,11 @@ export default function SalersReport() {
         </div>
       </nav>
 
-      {/* ---------- fixed collapsible sidebar (sm and up, collapsed by default) ---------- */}
+      {/* ---------- fixed sidebar (sm and up): expands on hover, collapses on mouse leave ---------- */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 hidden flex-col bg-slate-900 text-white shadow-2xl transition-all duration-300 sm:flex ${
+        onMouseEnter={() => setSidebarOpen(true)}
+        onMouseLeave={() => setSidebarOpen(false)}
+        className={`fixed inset-y-0 left-0 z-40 hidden flex-col overflow-hidden bg-slate-900 text-white shadow-2xl transition-all duration-300 sm:flex ${
           sidebarOpen ? "w-60" : "w-16"
         }`}
       >
@@ -601,24 +610,6 @@ export default function SalersReport() {
             <span className="truncate text-lg font-semibold tracking-tight">Sale Manager</span>
           )}
         </div>
-
-        {/* collapse / expand toggle */}
-        <button
-          onClick={() => setSidebarOpen((o) => !o)}
-          title={sidebarOpen ? "Collapse menu" : "Expand menu"}
-          className={`mx-2 mt-3 flex items-center rounded-lg border border-slate-700/70 py-2 text-slate-400 transition-colors hover:border-orange-500/50 hover:text-orange-400 ${
-            sidebarOpen ? "justify-between px-3" : "justify-center px-0"
-          }`}
-        >
-          {sidebarOpen && <span className="text-xs font-medium">Collapse</span>}
-          <motion.svg
-            animate={{ rotate: sidebarOpen ? 180 : 0 }}
-            className="h-4 w-4"
-            fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M13 5l7 7-7 7M6 5l7 7-7 7" />
-          </motion.svg>
-        </button>
 
         {/* menu */}
         <div className={`space-y-1.5 pt-5 ${sidebarOpen ? "px-4" : "px-2"}`}>
@@ -660,6 +651,26 @@ export default function SalersReport() {
             </svg>
             {sidebarOpen && "Salesman Wise"}
           </button>
+
+          {/* settings group */}
+          <div className="my-3 border-t border-slate-800" />
+          {sidebarOpen && (
+            <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-widest text-slate-500">
+              Settings
+            </p>
+          )}
+
+          <button
+            onClick={() => setView("settings")}
+            title="General Settings"
+            className={`${menuItemClass(view === "settings")} ${sidebarOpen ? "" : "justify-center px-0"}`}
+          >
+            <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            {sidebarOpen && "General Settings"}
+          </button>
         </div>
 
         {/* back to home */}
@@ -680,11 +691,8 @@ export default function SalersReport() {
       </aside>
 
       {/* ---------- scrollable main ---------- */}
-      <main
-        className={`ml-0 px-3 py-4 transition-all duration-300 sm:px-5 lg:px-8 ${
-          sidebarOpen ? "sm:ml-60" : "sm:ml-16"
-        }`}
-      >
+      {/* margin stays fixed at the collapsed width so the page does not shift when the sidebar expands over it */}
+      <main className="ml-0 px-3 py-4 sm:ml-16 sm:px-5 lg:px-8">
         {/* slim header banner */}
         <motion.div
           initial={{ opacity: 0, y: -10 }}
@@ -734,10 +742,15 @@ export default function SalersReport() {
           )}
         </AnimatePresence>
 
-        {view === "customers" ? (
+        {view === "settings" ? (
+          /* ---------- General Settings view ---------- */
+          <div className="mt-4">
+            <GeneralSetting />
+          </div>
+        ) : view === "customers" ? (
           /* ---------- Customer Wise view ---------- */
           <div className="mt-4">
-            <CustomersWise rows={rows} loading={loading} onRefresh={() => loadRows({ silent: true })} />
+            <CustomersWise rows={rows} loading={loading} />
           </div>
         ) : view === "salesman" ? (
           /* ---------- Salesman Wise view ---------- */

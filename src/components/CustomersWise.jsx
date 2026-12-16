@@ -5,6 +5,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import CustomerInfoCard from "./CustomerInfoCard";
 import { fetchMdFollowupLists, fetchFollowupDetails, nameKey } from "../supabase/mdFollowupSummary";
+import { fetchBlockedNames, blockKey } from "../supabase/sales_report_block_lists";
 
 /* ---------------- constants / helpers ---------------- */
 
@@ -241,11 +242,37 @@ function MultiSelectDropdown({ label, options, selected, onToggle, onClear, sear
  *  - rows    : array from fetchSalesReport() -> { particulars, debit, month_year, salesman_name, fy, ... }
  *  - loading : boolean (optional)
  */
-export default function CustomersWise({ rows = [], loading = false, onRefresh }) {
+export default function CustomersWise({ rows: allRows = [], loading: dataLoading = false, onRefresh }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [exportType, setExportType] = useState("excel"); // "excel" | "pdf" — default Excel
   const [pageSize, setPageSize] = useState(25); // default 25 per page
+
+  /* customers whose status is "block" in sales_report_block_lists are hidden
+     from this whole page (grid, ranking, totals, dropdowns and export) */
+  const [blockedKeys, setBlockedKeys] = useState(new Set());
+  const [blockedReady, setBlockedReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchBlockedNames().then(({ data }) => {
+      if (cancelled) return;
+      setBlockedKeys(data);
+      setBlockedReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const rows = useMemo(
+    () =>
+      blockedKeys.size
+        ? allRows.filter((r) => !blockedKeys.has(blockKey(r.particulars)))
+        : allRows,
+    [allRows, blockedKeys]
+  );
+  const loading = dataLoading || !blockedReady;
 
   /* "i" button -> Additional Information card: which customer's card is open */
   const [infoCustomer, setInfoCustomer] = useState(null);
